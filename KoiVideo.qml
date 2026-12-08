@@ -21,12 +21,19 @@ Item {
     else player.pause()
   }
 
-  onSourceChanged: sync()
+  // The player gets its source here, before sync(), not through a binding:
+  // a binding and this handler both answer sourceChanged, in an order QML
+  // does not promise, and play() on a player still without a source does
+  // nothing. The pond then stayed a still until the first blank and wake
+  // paused and played it again.
+  onSourceChanged: {
+    player.source = video.source
+    sync()
+  }
   onPlayingChanged: sync()
 
   MediaPlayer {
     id: player
-    source: video.source
     videoOutput: output
     loops: MediaPlayer.Infinite
     onErrorOccurred: function(error, errorString) {
