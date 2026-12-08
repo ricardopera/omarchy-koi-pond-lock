@@ -2,8 +2,10 @@
 // Omarchy 4.6), kept as it is so the password, fingerprint, idle blanking and
 // session lock behave exactly like the built-in lock. Changes, all marked
 // "Koi Pond Lock": the views get an `animate` flag that is off while the
-// displays are blank, and no poster is made of a video wallpaper, since the
-// view draws its own pond.
+// displays are blank; no poster is made of a video wallpaper, since the view
+// draws its own pond; and the wait before the lock blanks the displays (5 s in
+// Omarchy) is a setting, chosen on the lock screen or from a terminal and kept
+// in ~/.config/omarchy/koi-pond-lock.json.
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -55,6 +57,16 @@ Item {
   // Koi Pond Lock: true while the lock has blanked the displays, so the pond
   // video pauses instead of decoding frames nobody sees.
   property bool displaysBlank: false
+  // Koi Pond Lock: how long the lock waits, with no input, before it blanks
+  // the displays, or never (keepDisplayOn). Kept in its own file rather than
+  // on the plugin's shell.json entry, which Omarchy drops when the plugin is
+  // disabled.
+  readonly property int defaultBlankDelayMs: 5000
+  property int blankDelayMs: defaultBlankDelayMs
+  property bool keepDisplayOn: false
+  // Whether a lock has already shown where that choice lives.
+  property bool blankHintSeen: false
+  readonly property string settingsPath: home + "/.config/omarchy/koi-pond-lock.json"
   property bool previewVisible: false
   property string enteredPassword: ""
   property string pendingPassword: ""
@@ -227,6 +239,72 @@ Item {
     if (fingerprintPam.active) fingerprintPam.abort()
   }
 
+  // Koi Pond Lock: the blank delay setting.
+  function clampBlankDelay(ms) {
+    var value = Math.round(Number(ms))
+    if (!isFinite(value)) return defaultBlankDelayMs
+    return Math.max(1000, Math.min(3600000, value))
+  }
+
+  function applySettingsText(raw) {
+    var text = String(raw || "").trim()
+    if (text.length === 0) return
+    try {
+      var saved = JSON.parse(text)
+      if (!saved || typeof saved !== "object" || Array.isArray(saved)) return
+      if (saved.blankDelayMs !== undefined) blankDelayMs = clampBlankDelay(saved.blankDelayMs)
+      keepDisplayOn = saved.keepDisplayOn === true
+      blankHintSeen = saved.hintSeen === true
+    } catch (e) {
+      // A half-written or hand-broken file keeps the last good settings.
+      console.warn("koi-pond-lock: cannot read " + settingsPath + ": " + e)
+    }
+  }
+
+  function saveSettings() {
+    settingsFile.setText(JSON.stringify({
+      blankDelayMs: blankDelayMs,
+      keepDisplayOn: keepDisplayOn,
+      hintSeen: blankHintSeen
+    }, null, 2) + "\n")
+  }
+
+  // Milliseconds, or 0 or less to keep the displays on while locked.
+  function chooseBlankDelay(ms) {
+    if (Number(ms) <= 0) {
+      keepDisplayOn = true
+    } else {
+      keepDisplayOn = false
+      blankDelayMs = clampBlankDelay(ms)
+    }
+    saveSettings()
+    logEvent("blank-delay=" + (keepDisplayOn ? "never" : blankDelayMs))
+    // Start the countdown over under the new delay, so a shorter one takes
+    // effect now rather than once the longer one has run out.
+    idleBlankTimer.stop()
+    idleBlankTimer.armedAt = 0
+    if (lockRequested && !authenticatingPassword) armBlankTimer()
+  }
+
+  function markBlankHintSeen() {
+    if (blankHintSeen) return
+    blankHintSeen = true
+    saveSettings()
+  }
+
+  // "5s", "30s", "1m", "5min", milliseconds ("60000"), or "never".
+  function parseBlankDelay(value) {
+    var text = String(value || "").trim().toLowerCase()
+    if (/^(never|nunca|off|0)$/.test(text)) return 0
+    var match = /^(\d+(?:\.\d+)?)\s*(ms|s|m|min)?$/.exec(text)
+    if (!match) return NaN
+    var amount = Number(match[1])
+    var unit = match[2] || "ms"
+    if (unit === "s") return amount * 1000
+    if (unit === "m" || unit === "min") return amount * 60000
+    return amount
+  }
+
   function beginLock() {
     if (!passwordPamConfigured) {
       logEvent("lock-denied: missing-pam")
@@ -259,10 +337,17 @@ Item {
     sessionLock.locked = false
     syncSessionLocked()
     logEvent("unlocked")
+    // Koi Pond Lock: one lock is enough to have seen the hint.
+    markBlankHintSeen()
     runWake()
   }
 
   function armBlankTimer(delayMs) {
+    // Koi Pond Lock: "never" leaves the displays on while the lock is up.
+    if (keepDisplayOn) {
+      idleBlankTimer.stop()
+      return
+    }
     var now = Date.now()
     var targetMs = delayMs || idleBlankTimer.idleMs
     if (idleBlankTimer.running && idleBlankTimer.armedAt > 0) {
@@ -377,6 +462,7 @@ Item {
   }
 
   function runBlank() {
+    if (keepDisplayOn) return
     displaysBlank = true
     pauseFingerprint()
     if (!blankProcess.running) blankProcess.running = true
@@ -555,11 +641,19 @@ Item {
         inputEnabled: root.lockRequested
         loadBackground: root.locked
         animate: root.locked && !root.displaysBlank
+        blankDelayMs: root.blankDelayMs
+        keepDisplayOn: root.keepDisplayOn
+        showBlankHint: !root.blankHintSeen
         passwordText: root.enteredPassword
         onPasswordTextEdited: function(password) { root.enteredPassword = password }
         onSubmitPassword: function(password) { root.submitPassword(password) }
         onClearFailureRequested: root.failureMessage = ""
         onWakeRequested: root.runWake()
+        onBlankDelayChosen: function(ms) {
+          root.chooseBlankDelay(ms)
+          root.markBlankHintSeen()
+        }
+        onBlankHintDismissed: root.markBlankHintSeen()
       }
 
     }
@@ -595,6 +689,9 @@ Item {
       inputEnabled: false
       loadBackground: root.previewVisible
       animate: root.previewVisible
+      blankDelayMs: root.blankDelayMs
+      keepDisplayOn: root.keepDisplayOn
+      showBlankHint: false
       passwordText: ""
     }
 
@@ -848,11 +945,12 @@ Item {
 
   Timer {
     id: idleBlankTimer
-    readonly property int idleMs: 5000
+    // Koi Pond Lock: the chosen delay instead of a fixed 5 s.
+    readonly property int idleMs: root.blankDelayMs
     // A resume reaches this as soon as the kernel thaws, seconds before the
     // panel lights (on NVIDIA it waits out a VT switch and a modeset), so the
     // idle run-up blanked the lock just as it appeared.
-    readonly property int resumeMs: 15000
+    readonly property int resumeMs: Math.max(15000, root.blankDelayMs)
     interval: idleMs
     repeat: false
     property double armedAt: 0
@@ -877,7 +975,7 @@ Item {
   // pending, so the resume run-up is left alone.
   IdleMonitor {
     id: lockIdleMonitor
-    enabled: root.lockRequested
+    enabled: root.lockRequested && !root.keepDisplayOn
     timeout: idleBlankTimer.idleMs / 1000
     respectInhibitors: false
     onIsIdleChanged: {
@@ -941,6 +1039,17 @@ Item {
     else armBlankTimer()
   }
 
+  // Koi Pond Lock: the blank delay and whether the hint was seen.
+  FileView {
+    id: settingsFile
+    path: root.settingsPath
+    blockLoading: true
+    watchChanges: true
+    printErrors: false
+    onLoaded: root.applySettingsText(text())
+    onFileChanged: reload()
+  }
+
   FileView {
     path: "/etc/pam.d/omarchy-lock-password"
     watchChanges: true
@@ -1002,7 +1111,9 @@ Item {
         fingerprintUnavailable: root.fingerprintUnavailable,
         authenticating: root.authenticating,
         lastEvent: root.lastEvent,
-        lastEventAt: root.lastEventAt
+        lastEventAt: root.lastEventAt,
+        blankDelayMs: root.blankDelayMs,
+        keepDisplayOn: root.keepDisplayOn
       })
     }
 
@@ -1016,6 +1127,28 @@ Item {
     function hidePreview(): string {
       root.previewVisible = false
       return "ok"
+    }
+
+    // Koi Pond Lock: how long the lock waits before blanking the displays.
+    // Takes "5s", "30s", "1m", "5min", milliseconds ("60000") or "never".
+    function setBlankDelay(value: string): string {
+      var ms = root.parseBlankDelay(value)
+      if (!isFinite(ms)) return "usage: setBlankDelay <5s|30s|1m|5min|milliseconds|never>"
+      root.chooseBlankDelay(ms)
+      return root.keepDisplayOn ? "never" : String(root.blankDelayMs)
+    }
+
+    // The same as setBlankDelay never; false goes back to the last delay.
+    // A string, because omarchy-shell hands every argument over as text and
+    // "false" would read as true.
+    function setKeepDisplayOn(on: string): string {
+      var keep = /^(true|1|on|yes|sim)$/i.test(String(on || "").trim())
+      root.chooseBlankDelay(keep ? 0 : root.blankDelayMs)
+      return root.keepDisplayOn ? "never" : String(root.blankDelayMs)
+    }
+
+    function blankDelay(): string {
+      return root.keepDisplayOn ? "never" : String(root.blankDelayMs)
     }
   }
 }

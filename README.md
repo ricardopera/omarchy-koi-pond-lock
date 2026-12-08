@@ -33,6 +33,28 @@ omarchy plugin list                # find its id
 omarchy plugin disable <its id>
 ```
 
+## When the screen turns off
+
+Omarchy's lock turns the displays off 5 seconds after the last key or mouse
+movement. Koi Pond Lock keeps that default and lets you change it: click
+"Screen off after 5 s" in the bottom-left corner of the lock screen and pick
+5 s, 15 s, 30 s, 1 min, 5 min or never. The first time you lock, a tip points
+there. Any key or the mouse wakes a blanked screen, and the pond carries on
+where it stopped.
+
+The same from a terminal:
+
+```bash
+omarchy-shell lock setBlankDelay 1m       # also 30s, 5min, 60000 (ms) or never
+omarchy-shell lock setKeepDisplayOn true  # never; false goes back to the last delay
+omarchy-shell lock blankDelay             # prints the current setting
+```
+
+The choice is kept in `~/.config/omarchy/koi-pond-lock.json`, so it survives
+disabling and re-enabling the plugin. Anyone at the locked computer can change
+it, but it unlocks nothing. With "never" the pond keeps playing for as long as
+the lock is up, which keeps the GPU busy.
+
 ## Remove
 
 ```bash
@@ -41,7 +63,9 @@ omarchy plugin remove io.github.ricardopera.koi-pond-lock
 
 Omarchy's own lock comes back as soon as the plugin is disabled or removed.
 To keep the plugin but go back to the built-in lock, run
-`omarchy plugin disable io.github.ricardopera.koi-pond-lock`.
+`omarchy plugin disable io.github.ricardopera.koi-pond-lock`. The screen-off
+setting stays in `~/.config/omarchy/koi-pond-lock.json`; delete that file too
+if you remove the plugin for good.
 
 ## What it changes, and what it does not
 
@@ -49,18 +73,23 @@ The lock itself is Omarchy's: `Service.qml` and `FingerprintModel.js` are the
 built-in lock service from Omarchy 4.6. Password checks through PAM, the
 fingerprint reader, idle blanking and the Wayland session lock all work as
 they do in the built-in lock. The changes to `Service.qml` are all marked
-`Koi Pond Lock`. There are two:
+`Koi Pond Lock`. There are three:
 
 - the views get an `animate` flag, off while the lock has blanked the
   displays, so the video pauses instead of decoding frames nobody sees;
 - no still poster is made of a video wallpaper, because this lock draws its
-  own pond and never shows the wallpaper.
+  own pond and never shows the wallpaper;
+- the wait before the lock blanks the displays, a fixed 5 s in Omarchy, is a
+  setting (see [When the screen turns off](#when-the-screen-turns-off)),
+  saved to its own file and offered through three more `lock` commands.
 
 `LockView.qml` keeps the built-in password field and its keyboard handling:
 Enter submits, Esc or Ctrl+U clears, held keys do not repeat into the field,
 and there are the fingerprint icon and the "checking" and failure messages.
 What changes is what is drawn around them: the pond, the clock and date, the
-ripples and a hanko seal (錦鯉, *nishikigoi*).
+ripples, a hanko seal (錦鯉, *nishikigoi*) and the screen-off choice in the
+corner. That choice is mouse only, so the keyboard always types into the
+password field.
 
 The pond is `media/koi-pond-night.mp4`, a 45-second seamless loop at
 2560×1080. `media/koi-pond-night.jpg` is shown under it while the video
@@ -82,8 +111,13 @@ Omarchy 4.6 or newer. It also needs `qt6-multimedia` for the video and the
 Noto CJK fonts for the seal. Both come with Omarchy.
 
 Because the lock service is a copy, fixes Omarchy makes to its built-in lock
-reach this plugin when the plugin is updated: `omarchy plugin update
-io.github.ricardopera.koi-pond-lock`.
+reach this plugin when the plugin is updated. A running lock keeps the code
+it started with, so restart the shell after updating, while unlocked:
+
+```bash
+omarchy plugin update io.github.ricardopera.koi-pond-lock
+omarchy restart shell
+```
 
 ## Credits
 

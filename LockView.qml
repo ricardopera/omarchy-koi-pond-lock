@@ -33,6 +33,14 @@ Item {
   property bool viewReady: false
   // Koi Pond Lock: false while the lock has blanked the displays.
   property bool animate: true
+  // Koi Pond Lock: when the lock blanks the displays, shown and chosen in the
+  // corner opposite the seal. showBlankHint points at it on the first lock.
+  property int blankDelayMs: 5000
+  property bool keepDisplayOn: false
+  property bool showBlankHint: false
+  property bool chooserOpen: false
+  // Milliseconds; 0 for never.
+  readonly property var blankChoices: [5000, 15000, 30000, 60000, 300000, 0]
 
   readonly property string placeholderText: Commons.I18n.t("lock.enterPassword")
   readonly property int fieldWidth: 381
@@ -68,6 +76,54 @@ Item {
   signal passwordTextEdited(string password)
   signal clearFailureRequested()
   signal wakeRequested()
+  // Koi Pond Lock: a delay picked in the corner (0 for never), and the
+  // first-lock hint put away.
+  signal blankDelayChosen(int ms)
+  signal blankHintDismissed()
+
+  // The few words this plugin adds; Omarchy's own lock strings come from
+  // Commons.I18n as before.
+  readonly property string koiLanguage: String(Commons.I18n.language || "en").split("-")[0]
+  readonly property var koiStrings: ({
+    en: {
+      after: "Screen off after %1",
+      stays: "Screen stays on",
+      title: "Turn the screen off after",
+      never: "never",
+      hint: "Tip: click here to choose when the screen turns off."
+    },
+    pt: {
+      after: "Tela apaga após %1",
+      stays: "Tela sempre acesa",
+      title: "Apagar a tela após",
+      never: "nunca",
+      hint: "Dica: clique aqui para escolher quando a tela apaga."
+    },
+    es: {
+      after: "La pantalla se apaga tras %1",
+      stays: "Pantalla siempre encendida",
+      title: "Apagar la pantalla tras",
+      never: "nunca",
+      hint: "Consejo: haz clic aquí para elegir cuándo se apaga la pantalla."
+    }
+  })
+
+  function koiText(key) {
+    var strings = koiStrings[koiLanguage] || koiStrings.en
+    return strings[key] || koiStrings.en[key]
+  }
+
+  function delayText(ms) {
+    if (ms <= 0) return koiText("never")
+    if (ms >= 60000 && ms % 60000 === 0) return (ms / 60000) + " min"
+    return Math.round(ms / 1000) + " s"
+  }
+
+  function chooseBlankDelay(ms) {
+    root.chooserOpen = false
+    root.blankDelayChosen(ms)
+    root.forcePasswordFocus()
+  }
 
   function forcePasswordFocus() {
     passwordInput.forceActiveFocus()
@@ -137,6 +193,15 @@ Item {
   }
   onInputEnabledChanged: {
     if (inputEnabled) Qt.callLater(forcePasswordFocus)
+  }
+  // A chooser left open closes with the displays, and after a while untouched.
+  onAnimateChanged: if (!animate) chooserOpen = false
+  onChooserOpenChanged: if (chooserOpen) chooserTimeout.restart()
+
+  Timer {
+    id: chooserTimeout
+    interval: 15000
+    onTriggered: root.chooserOpen = false
   }
 
   // A VT switch, which the NVIDIA driver forces around every suspend, takes the
@@ -405,6 +470,7 @@ Item {
           }
           if (event.key === Qt.Key_Escape || (event.modifiers & Qt.ControlModifier && event.key === Qt.Key_U)) {
             root.passwordTextEdited("")
+            if (event.key === Qt.Key_Escape) root.chooserOpen = false
             event.accepted = true
           }
         }
@@ -461,6 +527,142 @@ Item {
       font.pixelSize: Style.font.heading
       font.italic: true
       horizontalAlignment: Text.AlignHCenter
+    }
+
+    // Koi Pond Lock: when the screen turns off, quiet in the corner opposite
+    // the seal. Mouse only: the password field keeps the keyboard throughout.
+    Column {
+      id: blankControl
+      anchors.left: parent.left
+      anchors.bottom: parent.bottom
+      anchors.leftMargin: Math.round(root.width * 0.03)
+      anchors.bottomMargin: Math.round(root.height * 0.06)
+      spacing: 12
+
+      // The first lock points at the corner once; opening the chooser or
+      // unlocking puts the hint away for good.
+      Rectangle {
+        id: blankHint
+        visible: opacity > 0
+        opacity: root.showBlankHint && root.inputEnabled && !root.chooserOpen && hintDelay.done ? 1 : 0
+        width: hintText.implicitWidth + 28
+        height: hintText.implicitHeight + 16
+        radius: 10
+        color: Qt.rgba(0.03, 0.07, 0.09, 0.78)
+        border.width: 1
+        border.color: Qt.rgba(0.86, 0.90, 0.98, 0.30)
+        Behavior on opacity { NumberAnimation { duration: Style.duration(600); easing.type: Easing.OutCubic } }
+
+        Timer {
+          id: hintDelay
+          property bool done: false
+          interval: 1200
+          running: root.showBlankHint && root.inputEnabled
+          onTriggered: done = true
+        }
+
+        Text {
+          id: hintText
+          anchors.centerIn: parent
+          textFormat: Text.PlainText
+          text: root.koiText("hint")
+          color: root.textColor
+          font.family: Style.font.family
+          font.pixelSize: Style.font.subtitle
+        }
+
+        MouseArea {
+          anchors.fill: parent
+          enabled: root.inputEnabled
+          cursorShape: Qt.PointingHandCursor
+          onClicked: {
+            root.wakeRequested()
+            root.chooserOpen = true
+            root.blankHintDismissed()
+            root.forcePasswordFocus()
+          }
+        }
+      }
+
+      Row {
+        id: blankChoicesRow
+        visible: opacity > 0
+        opacity: root.chooserOpen ? 1 : 0
+        spacing: 16
+        Behavior on opacity { NumberAnimation { duration: Style.duration(200) } }
+
+        Text {
+          textFormat: Text.PlainText
+          text: root.koiText("title")
+          color: Qt.rgba(0.86, 0.90, 0.98, 0.55)
+          font.family: Style.font.family
+          font.pixelSize: Style.font.title
+          style: Text.Raised
+          styleColor: Qt.rgba(0, 0.02, 0.05, 0.8)
+        }
+
+        Repeater {
+          model: root.blankChoices
+          Text {
+            required property int modelData
+            readonly property bool current: modelData === 0 ? root.keepDisplayOn
+              : (!root.keepDisplayOn && modelData === root.blankDelayMs)
+            textFormat: Text.PlainText
+            text: root.delayText(modelData)
+            color: Qt.rgba(0.86, 0.90, 0.98, current || choiceArea.containsMouse ? 0.95 : 0.55)
+            font.family: Style.font.family
+            font.pixelSize: Style.font.title
+            font.underline: current
+            style: Text.Raised
+            styleColor: Qt.rgba(0, 0.02, 0.05, 0.8)
+
+            MouseArea {
+              id: choiceArea
+              anchors.fill: parent
+              anchors.margins: -6
+              enabled: root.inputEnabled && root.chooserOpen
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onPositionChanged: root.wakeRequested()
+              onClicked: {
+                root.wakeRequested()
+                root.chooseBlankDelay(parent.modelData)
+              }
+            }
+          }
+        }
+      }
+
+      Text {
+        id: blankLabel
+        textFormat: Text.PlainText
+        text: "󰤄  " + (root.keepDisplayOn ? root.koiText("stays")
+          : root.koiText("after").arg(root.delayText(root.blankDelayMs)))
+        color: Qt.rgba(0.86, 0.90, 0.98,
+          labelArea.containsMouse || root.chooserOpen || blankHint.opacity > 0 ? 0.85 : 0.38)
+        font.family: Style.font.family
+        font.pixelSize: Style.font.title
+        font.letterSpacing: 1
+        style: Text.Raised
+        styleColor: Qt.rgba(0, 0.02, 0.05, 0.8)
+        Behavior on color { ColorAnimation { duration: Style.duration(200) } }
+
+        MouseArea {
+          id: labelArea
+          anchors.fill: parent
+          anchors.margins: -8
+          enabled: root.inputEnabled
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onPositionChanged: root.wakeRequested()
+          onClicked: {
+            root.wakeRequested()
+            root.chooserOpen = !root.chooserOpen
+            if (root.showBlankHint) root.blankHintDismissed()
+            root.forcePasswordFocus()
+          }
+        }
+      }
     }
 
     // A hanko seal in the corner: 錦鯉, nishikigoi, the brocade carp.
