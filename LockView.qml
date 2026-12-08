@@ -12,6 +12,7 @@ import QtQuick.Effects
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
+import "KoiStrings.js" as KoiStrings
 
 Item {
   id: root
@@ -81,42 +82,18 @@ Item {
   signal blankDelayChosen(int ms)
   signal blankHintDismissed()
 
-  // The few words this plugin adds; Omarchy's own lock strings come from
-  // Commons.I18n as before.
-  readonly property string koiLanguage: String(Commons.I18n.language || "en").split("-")[0]
-  readonly property var koiStrings: ({
-    en: {
-      after: "Screen off after %1",
-      stays: "Screen stays on",
-      title: "Turn the screen off after",
-      never: "never",
-      hint: "Tip: click here to choose when the screen turns off."
-    },
-    pt: {
-      after: "Tela apaga após %1",
-      stays: "Tela sempre acesa",
-      title: "Apagar a tela após",
-      never: "nunca",
-      hint: "Dica: clique aqui para escolher quando a tela apaga."
-    },
-    es: {
-      after: "La pantalla se apaga tras %1",
-      stays: "Pantalla siempre encendida",
-      title: "Apagar la pantalla tras",
-      never: "nunca",
-      hint: "Consejo: haz clic aquí para elegir cuándo se apaga la pantalla."
-    }
-  })
+  // The few words this plugin adds, in Omarchy's language (KoiStrings.js);
+  // Omarchy's own lock strings come from Commons.I18n as before.
+  readonly property string koiLanguage: String(Commons.I18n.language || "en")
 
   function koiText(key) {
-    var strings = koiStrings[koiLanguage] || koiStrings.en
-    return strings[key] || koiStrings.en[key]
+    return KoiStrings.text(root.koiLanguage, key)
   }
 
   function delayText(ms) {
     if (ms <= 0) return koiText("never")
-    if (ms >= 60000 && ms % 60000 === 0) return (ms / 60000) + " min"
-    return Math.round(ms / 1000) + " s"
+    if (ms >= 60000 && ms % 60000 === 0) return koiText("minutes").arg(ms / 60000)
+    return koiText("seconds").arg(Math.round(ms / 1000))
   }
 
   function chooseBlankDelay(ms) {

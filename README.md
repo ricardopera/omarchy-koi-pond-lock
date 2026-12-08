@@ -55,6 +55,10 @@ disabling and re-enabling the plugin. Anyone at the locked computer can change
 it, but it unlocks nothing. With "never" the pond keeps playing for as long as
 the lock is up, which keeps the GPU busy.
 
+These few words follow Omarchy's language, with a translation for every
+language Omarchy ships (`KoiStrings.js`); the rest of the lock screen uses
+Omarchy's own translations.
+
 ## Remove
 
 ```bash
