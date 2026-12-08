@@ -77,7 +77,7 @@ The lock itself is Omarchy's: `Service.qml` and `FingerprintModel.js` are the
 built-in lock service from Omarchy 4.6. Password checks through PAM, the
 fingerprint reader, idle blanking and the Wayland session lock all work as
 they do in the built-in lock. The changes to `Service.qml` are all marked
-`Koi Pond Lock`. There are three:
+`Koi Pond Lock`. There are four:
 
 - the views get an `animate` flag, off while the lock has blanked the
   displays, so the video pauses instead of decoding frames nobody sees;
@@ -85,7 +85,11 @@ they do in the built-in lock. The changes to `Service.qml` are all marked
   own pond and never shows the wallpaper;
 - the wait before the lock blanks the displays, a fixed 5 s in Omarchy, is a
   setting (see [When the screen turns off](#when-the-screen-turns-off)),
-  saved to its own file and offered through three more `lock` commands.
+  saved to its own file and offered through three more `lock` commands;
+- it does not ask the shell for the desktop background service. The built-in
+  lock borrows that service's decoded wallpaper, but a third-party plugin can
+  reach only its own service, so the lookup always came back empty and the
+  lock decoded its own copy, as it still does.
 
 `LockView.qml` keeps the built-in password field and its keyboard handling:
 Enter submits, Esc or Ctrl+U clears, held keys do not repeat into the field,

@@ -3,9 +3,10 @@
 // session lock behave exactly like the built-in lock. Changes, all marked
 // "Koi Pond Lock": the views get an `animate` flag that is off while the
 // displays are blank; no poster is made of a video wallpaper, since the view
-// draws its own pond; and the wait before the lock blanks the displays (5 s in
+// draws its own pond; the wait before the lock blanks the displays (5 s in
 // Omarchy) is a setting, chosen on the lock screen or from a terminal and kept
-// in ~/.config/omarchy/koi-pond-lock.json.
+// in ~/.config/omarchy/koi-pond-lock.json; and the desktop background service,
+// which a third-party plugin cannot reach, is no longer looked up.
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -749,52 +750,18 @@ Item {
     }
   }
 
-  // The desktop background service already decodes and caches still wallpapers
-  // per output at physical screen size. Sharing that cache entry per output
-  // avoids decoding the wallpaper twice at startup and on theme changes, and
-  // avoids holding a second copy in RAM. Video posters, in-place overwrites,
-  // outputs without a desktop panel, and sessions without the background
-  // service keep the hidden preload so suspend-after-lock still draws frame 1.
-  readonly property var backgroundService: {
-    var _ = root.shell ? root.shell.services : null
-    return root.shell ? root.shell.serviceFor("omarchy.background") : null
-  }
+  // Koi Pond Lock: Omarchy's lock shares the still that the desktop background
+  // service has already decoded, by asking the shell for that service. A
+  // third-party plugin may look up only its own service, so here that lookup
+  // always came back empty and the lock fell back to its own hidden preload, as
+  // Omarchy's lock does in a session without the background service. The
+  // lookup is gone and the fallback is all that is left.
   readonly property string lockWallpaperPath: videoBackground ? videoPosterPath : backgroundPath
   readonly property string lockWallpaperUrl: lockWallpaperPath && !Util.isVideoPath(lockWallpaperPath)
     ? Util.fileUrl(lockWallpaperPath) + "?lockv=" + backgroundVersion
     : ""
 
-  Connections {
-    target: root.backgroundService
-    function onDisplayedBackgroundChanged() {
-      root.refreshBackground()
-    }
-  }
-
-  function desktopStillEntry(screen) {
-    if (!screen || videoBackground || !backgroundPath) return null
-    if (!backgroundService || typeof backgroundService.stillCacheEntry !== "function") return null
-    return backgroundService.stillCacheEntry(screen, backgroundPath, backgroundSignature)
-  }
-
-  function desktopStillPending(screen) {
-    if (!screen || lockRequested || videoBackground || !backgroundPath) return false
-    if (!backgroundService || typeof backgroundService.stillPending !== "function") return false
-    if (readlinkProc.running) return true
-    return backgroundService.stillPending(screen, backgroundPath, backgroundSignature)
-  }
-
   function lockWallpaperRequest(screen, fallbackWidth, fallbackHeight) {
-    var entry = desktopStillEntry(screen)
-    if (entry) {
-      return {
-        version: entry.version,
-        versionPrefix: "v",
-        width: entry.width,
-        height: entry.height,
-        shared: true
-      }
-    }
     return {
       version: backgroundVersion,
       versionPrefix: "lockv",
@@ -809,11 +776,9 @@ Item {
 
     Image {
       required property var modelData
-      // Skip the hidden preload on outputs where the desktop background panel
-      // already owns this still (or is probing its native dimensions at startup).
-      readonly property bool desktopOwnsOutput: root.desktopStillEntry(modelData) !== null || root.desktopStillPending(modelData)
+      // The hidden preload, so suspend-after-lock still draws frame 1.
       visible: false
-      source: desktopOwnsOutput ? "" : root.lockWallpaperUrl
+      source: root.lockWallpaperUrl
       sourceSize.width: modelData.width
       sourceSize.height: modelData.height
       fillMode: Image.PreserveAspectCrop

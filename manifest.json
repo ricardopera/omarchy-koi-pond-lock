@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.ricardopera.koi-pond-lock",
   "name": "Koi Pond Lock",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "author": "Ricardo Pereira",
   "license": "MIT",
   "description": "Omarchy's lock screen over an animated night koi pond: koi under floating paper lanterns, a ripple for every key you type.",
